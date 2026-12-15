@@ -17,4 +17,5 @@ test('declares the current client renderer and settings dependencies without a D
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.engines?.dsh, undefined)
   assert.equal(manifest.peerDependencies?.['@deepseek-ai/dsh'], undefined)
+  assert.equal(manifest.version, '0.2.19')
 })

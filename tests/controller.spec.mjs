@@ -299,3 +299,27 @@ test('连续会话开关写入合并在途写入，先前一次不被后一次�
   await Promise.all([first, second, third])
   assert.equal(f.view().busy, false)
 })
+
+test('支持 5 预设（含 chat）状态同步与预览加载，并兼容旧宿主 4 预设模式映射', async () => {
+  const f = await fixture()
+  const updating = f.face.refresh()
+  f.answer(f.take('status'), status('0.2.19', ['s1'], {
+    modes: {
+      standard: { state: 'active', issues: [] },
+      chat: { state: 'active', issues: [] },
+      ptc: { state: 'active', issues: [] },
+      cordis: { state: 'active', issues: [] },
+      minimal: { state: 'active', issues: [] },
+    },
+  }))
+  await updating
+  assert.deepEqual(Object.keys(f.view().status.modes), ['standard', 'chat', 'ptc', 'cordis', 'minimal'])
+
+  const chatPreview = f.face.loadPreview('chat')
+  const request = f.take('preview')
+  assert.deepEqual(request.payload, { presetId: 'chat' })
+  f.answer(request, { presetId: 'chat', available: true, source: 'standing', text: 'chat fused prompt', bytes: 17, lines: 1 })
+  await chatPreview
+  assert.equal(f.view().previews.chat.status, 'ready')
+  assert.equal(f.view().previews.chat.preview.text, 'chat fused prompt')
+})
