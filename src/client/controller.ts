@@ -193,6 +193,8 @@ export function createUnrestrictedController(ctx: Context) {
   const composerStores = new Map<string, Store<ComposerToggleState>>()
   let statusGeneration = 0
   let pendingOperations = 0
+  /** Session toggles issued but not yet settled; later writes merge over them. */
+  const pendingSessionWrites: Array<{ sessionId: string; enabled: boolean }> = []
 
   const view: UnrestrictedViewSource = {
     getSnapshot: () => snapshot,
@@ -322,20 +324,32 @@ export function createUnrestrictedController(ctx: Context) {
    * Write one session's flag. The settings service takes whole fields, so the
    * current map is merged into a fresh object; disarming deletes the key
    * instead of storing `false`, keeping the persisted map as the armed set.
+   *
+   * The merge base also carries every still-unsettled toggle issued earlier
+   * in this page: the snapshot only catches up once a write lands, so two
+   * rapid toggles would otherwise compute from the same stale map and the
+   * second whole-map write would silently drop the first toggle.
    */
   function setSessionEnabled(sessionId: string, enabled: boolean): Promise<void> {
+    const write = { sessionId, enabled }
+    pendingSessionWrites.push(write)
     return whileBusy(async () => {
       try {
         const next: Record<string, boolean> = {}
         for (const [id, value] of Object.entries(settings.getSnapshot().value?.sessions ?? {})) {
           if (value === true) next[id] = true
         }
-        if (enabled) next[sessionId] = true
-        else delete next[sessionId]
+        for (const pending of pendingSessionWrites) {
+          if (pending.enabled) next[pending.sessionId] = true
+          else delete next[pending.sessionId]
+        }
         await settings.set('sessions', next)
         await refresh(true)
       } catch (error) {
         snapshot = { ...snapshot, message: messageOf(error) }
+      } finally {
+        const index = pendingSessionWrites.indexOf(write)
+        if (index >= 0) pendingSessionWrites.splice(index, 1)
       }
     })
   }

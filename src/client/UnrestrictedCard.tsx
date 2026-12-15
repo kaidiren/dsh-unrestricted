@@ -21,6 +21,8 @@ import type {
   UnrestrictedCardInjected,
   UnrestrictedModeState,
   UnrestrictedPreviewEntry,
+  UnrestrictedStatus,
+  UnrestrictedViewSnapshot,
 } from './controller.ts'
 import type { UnrestrictedLocaleKey } from './locales.ts'
 
@@ -110,8 +112,8 @@ function utf8ByteLength(text: string): number {
  */
 export function UnrestrictedCard(props: UnrestrictedCardProps) {
   const { t, loadPreview } = props
-  const view = props.useView(snapshot => snapshot)
-  const status = view.status
+  const view = props.useView((snapshot: UnrestrictedViewSnapshot) => snapshot)
+  const status: UnrestrictedStatus | null = view.status
   const [openPreview, setOpenPreview] = useState<string | null>(null)
   const [copiedPreset, setCopiedPreset] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -188,7 +190,7 @@ export function UnrestrictedCard(props: UnrestrictedCardProps) {
   }
 
   const hasFailedMode = status !== null
-    && Object.values(status.modes).some(mode => mode.state === 'failed')
+    && Object.values(status.modes).some((mode: UnrestrictedModeState) => mode.state === 'failed')
   const summaryKey: UnrestrictedLocaleKey = view.settingsStatus === 'loading'
     ? 'summaryLoading'
     : view.settingsStatus === 'unavailable'

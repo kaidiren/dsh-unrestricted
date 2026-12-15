@@ -272,3 +272,30 @@ test('缺少 settings.unset 时重置自定义提示词回退为空串，写入�
   assert.equal(await failing, false)
   assert.equal(f.view().message, 'disk full')
 })
+
+test('连续会话开关写入合并在途写入，先前一次不被后一次覆盖', async () => {
+  const f = await fixture()
+  const first = f.face.setSessionEnabled('s2', true)
+  const firstWrite = f.take('write')
+  assert.deepEqual(firstWrite.payload.next, { s1: true, s2: true })
+
+  // 第一次写入尚未落盘（快照仍无 s2）时再开关另一会话：第二次整图
+  // 必须带上第一次在途写入，否则 s2 会被覆盖丢失。
+  const second = f.face.setSessionEnabled('s3', true)
+  const secondWrite = f.take('write')
+  assert.deepEqual(secondWrite.payload.next, { s1: true, s2: true, s3: true })
+
+  const third = f.face.setSessionEnabled('s2', false)
+  const thirdWrite = f.take('write')
+  assert.deepEqual(thirdWrite.payload.next, { s1: true, s3: true })
+
+  firstWrite.resolve(true)
+  secondWrite.resolve(true)
+  thirdWrite.resolve(true)
+  await settle()
+  f.answer(f.take('status'), status('0.2.19', ['s1']))
+  f.answer(f.take('status'), status('0.2.19', ['s1', 's3']))
+  f.answer(f.take('status'), status('0.2.19', ['s1', 's3']))
+  await Promise.all([first, second, third])
+  assert.equal(f.view().busy, false)
+})

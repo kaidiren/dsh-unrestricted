@@ -8,7 +8,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ComposerInjected } from './controller.ts'
+import type { ComposerInjected, ComposerToggleState } from './controller.ts'
 import type { UnrestrictedLocaleKey } from './locales.ts'
 
 /** Props assembled by the composer slot renderer. */
@@ -21,7 +21,7 @@ export type UnrestrictedComposerToggleProps =
  *   controller face for the session this occurrence belongs to.
  */
 export function UnrestrictedComposerToggle(props: UnrestrictedComposerToggleProps) {
-  const state = props.useUnrestrictedSession(snapshot => snapshot)
+  const state = props.useUnrestrictedSession((snapshot: ComposerToggleState) => snapshot)
   if (props.sessionId === undefined || props.sessionId === '') return null
   const t = props.t as (key: UnrestrictedLocaleKey) => string
   const label = t('composerLabel')

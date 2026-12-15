@@ -392,16 +392,27 @@ const CSS = `
 `
 
 /** Inject the stylesheet once and clean it up when this effect disposes. */
+/** Live `ensureStyles` mounts sharing the one stylesheet tag: only the last release removes it. */
+let stylesheetMounts = 0
+
 export function ensureStyles(): () => void {
   if (typeof document === 'undefined') return () => {}
-  const existing = document.querySelector<HTMLStyleElement>('style[data-plugin="dsh-unrestricted"]')
-  if (existing !== null) {
-    existing.textContent = CSS
-    return () => {}
+  stylesheetMounts++
+  let tag = document.querySelector<HTMLStyleElement>('style[data-plugin="dsh-unrestricted"]')
+  if (tag === null) {
+    tag = document.createElement('style')
+    tag.dataset.plugin = 'dsh-unrestricted'
+    document.head.appendChild(tag)
   }
-  const tag = document.createElement('style')
-  tag.dataset.plugin = 'dsh-unrestricted'
   tag.textContent = CSS
-  document.head.appendChild(tag)
-  return () => { tag.remove() }
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    stylesheetMounts--
+    if (stylesheetMounts <= 0) {
+      stylesheetMounts = 0
+      tag.remove()
+    }
+  }
 }

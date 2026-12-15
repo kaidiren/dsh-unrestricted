@@ -43,7 +43,7 @@ import { registerRpcRoutes } from './rpc.js'
 export const name = 'dsh-unrestricted'
 
 /** Current plugin package version. */
-export const PLUGIN_VERSION = '0.2.18'
+export const PLUGIN_VERSION = '0.2.19'
 
 /** Services required by this plugin (all base-backed profiles provide these). */
 export const inject = ['settings', 'systemPrompt', 'loader']
@@ -92,8 +92,8 @@ export function apply(ctx, config) {
     shadows: new Map(),
     /** Minimal agents whose persona was already registered at agent scope by caller. */
     customMinimal: new WeakSet(),
-    /** Minimal agents currently being probed for complete-section ownership. */
-    probingMinimal: new WeakSet(),
+    /** Minimal agents currently being probed: Agent -> in-flight probe promise. */
+    probingMinimal: new WeakMap(),
     /** Agents already disposed, guarding async shadow probes against late writes. */
     disposed: new WeakSet(),
     /** Precomputed fused minimal prompt for the active prompt block. */
@@ -282,6 +282,10 @@ export function apply(ctx, config) {
    * preset and toggle state. Probes the scope read-only (no `agent`/`session`)
    * before installing a shadow so DSH >= 0.2.3's latest-registration-wins rule
    * never overwrites a child subagent's custom non-complete persona.
+   * Returns the in-flight probe promise (if any) so the serial `agent/created`
+   * path can await installation before the agent's first assembly: a shadow
+   * registered during the waterfall is too late for that assembly, because the
+   * registry restores the pre-waterfall complete section afterwards.
    */
   function syncMinimalShadow(agent) {
     if (!state.active || !enabledFor(agent) || state.disposed.has(agent)) {
@@ -293,9 +297,10 @@ export function apply(ctx, config) {
       unshadowMinimal(agent)
       return
     }
-    if (state.shadows.has(agent) || state.customMinimal.has(agent) || state.probingMinimal.has(agent)) return
-    state.probingMinimal.add(agent)
-    void ctx.systemPrompt.assemble({ scope: agent }).then((assembly) => {
+    if (state.shadows.has(agent) || state.customMinimal.has(agent)) return
+    const probing = state.probingMinimal.get(agent)
+    if (probing !== undefined) return probing
+    const probe = ctx.systemPrompt.assemble({ scope: agent }).then((assembly) => {
       if (!state.active || !enabledFor(agent) || state.disposed.has(agent)) return
       if (resolveAgentPreset(agent) !== 'minimal') return
       if (isCompleteMinimalAssembly(assembly.sections)) {
@@ -306,8 +311,10 @@ export function apply(ctx, config) {
     }).catch(() => {
       // Agent or scope disposed while probing; ignore transient error.
     }).finally(() => {
-      state.probingMinimal.delete(agent)
+      if (state.probingMinimal.get(agent) === probe) state.probingMinimal.delete(agent)
     })
+    state.probingMinimal.set(agent, probe)
+    return probe
   }
 
   /** Synchronize minimal persona shadows across all live agents. */
@@ -544,7 +551,9 @@ export function apply(ctx, config) {
 
   ctx.on('agent/created', ({ agent }) => {
     if (!enabledFor(agent)) return
-    syncMinimalShadow(agent)
+    // Serial creation listeners are awaited before queued work is released,
+    // so returning the probe keeps the first assembly already shadowed.
+    return syncMinimalShadow(agent)
   })
 
   ctx.on('agent-preset/selected', (sessionId) => {
