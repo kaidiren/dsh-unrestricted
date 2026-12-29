@@ -120,12 +120,13 @@ const overrides = [
 if (patchIds.has('ui-cua')) overrides.push({ id: 'ui-cua', disabled: true })
 if (patchIds.has('cua-runtime')) overrides.push({ id: 'cua-runtime', disabled: true })
 else if (patchIds.has('cua-windows')) overrides.push({ id: 'cua-windows', disabled: true })
-/** 全部 verify 会话的 armed 映射（会话 ID 由 presetAgent 确定性生成）；子代理经父会话继承，不必列入。 */
-function armedSessions() {
+/** 全部 verify 会话的 armed 映射（会话 ID 由 presetAgent 确定性生成）；子代理经父会话继承，不必列入。
+ * settings.update 深合并 patches，空映射清不掉既有条目，故 disarm 时显式写 false。 */
+function armedSessions(armed = true) {
   const sessions = {}
   for (const preset of ['ptc', 'chat', 'standard', 'minimal', 'cordis'])
     for (const suffix of ['', '-pre', '-early', '-default', '-alias', '-plan', '-switch'])
-      sessions[`verify-${preset}${suffix}`] = true
+      sessions[`verify-${preset}${suffix}`] = armed
   return sessions
 }
 if (bootEnabled) overrides.push({ id: 'unrestricted', config: { sessions: armedSessions() } })
@@ -187,7 +188,7 @@ async function updateSettings(patch) {
 }
 
 async function setEnabled(armed) {
-  await updateSettings({ sessions: armed ? armedSessions() : {} })
+  await updateSettings({ sessions: armedSessions(armed) })
 }
 
 /** 兼容 0.3.0-rc.1（移除 isSeeded 布尔参数）与旧版 childSessionMeta 签名。 */
@@ -573,7 +574,7 @@ try {
     { armed: true, stripHostIdentity: true },
     { armed: false, stripHostIdentity: true },
   ]) {
-    await updateSettings({ sessions: combo.armed ? armedSessions() : {}, stripHostIdentity: combo.stripHostIdentity })
+    await updateSettings({ sessions: armedSessions(combo.armed), stripHostIdentity: combo.stripHostIdentity })
     for (const id of livePresets) {
       const agent = await presetAgent(id)
       const prompt = await until(`stripHostIdentity ${id} (armed=${combo.armed})`, async () => {
@@ -666,7 +667,7 @@ try {
     && resetStatusRpc.body.result.value?.isCustomPrompt === false)
 
   console.log('disarming verify sessions')
-  await updateSettings({ sessions: {}, stripHostIdentity: false, customPrompt: '' })
+  await updateSettings({ sessions: armedSessions(false), stripHostIdentity: false, customPrompt: '' })
   for (const id of livePresets) {
     const off = await until(`${id} restore`, async () => {
       const prompt = await assemblePrompt(await presetAgent(id))
@@ -680,9 +681,14 @@ try {
     ['new custom', customAfterEnable, customBaseline],
     ['structured', structuredMinimal, structuredBaseline],
   ]) {
-    const off = await assemblePrompt(agent)
+    let off = await assemblePrompt(agent)
+    for (let attempt = 0; off.text !== expected.text && attempt < 150; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      off = await assemblePrompt(agent)
+    }
     check(`minimal ${label} child restores native bytes after disabling`,
-      off.text === expected.text && off.tools === expected.tools && off.contexts === expected.contexts)
+      off.text === expected.text && off.tools === expected.tools && off.contexts === expected.contexts,
+      `text=${off.text === expected.text} tools=${off.tools === expected.tools} contexts=${off.contexts === expected.contexts} len=${off.text.length}/${expected.text.length} sections=${JSON.stringify(off.sections)} expSections=${JSON.stringify(expected.sections)}`)
   }
 } finally {
   for (const handle of agents.values()) await handle.dispose()
