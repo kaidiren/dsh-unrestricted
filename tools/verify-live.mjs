@@ -5,13 +5,14 @@
  * does (a copy inside the profile's node_modules, bundle patch on top), then
  * assembles every preset with the toggle off and on.
  *
- * Asserts the acceptance contract:
- * - off: every mode's prompt and tool catalog are identical to no-plugin baselines
- * - on: standard/ptc/cordis/minimal and a delegated subagent all get the fused
+ * Asserts the acceptance contract (local fork: per-session arming via the
+ * `sessions` config map; subagents inherit their parent session):
+ * - unarmed: every mode's prompt and tool catalog are identical to no-plugin baselines
+ * - armed: standard/ptc/cordis/minimal and a delegated subagent all get the fused
  *   prompt; tools/contexts stay identical; plan mode flips the plan section only
- * - minimal works for sessions created before AND after the toggle
- * - toggling back off restores the original prompt everywhere
- * - enabling in the initial profile waits for preset registration before fusion
+ * - minimal works for sessions created before AND after arming
+ * - disarming restores the original prompt everywhere
+ * - arming in the initial profile waits for preset registration before fusion
  *
  * Usage:
  *   node tools/verify-live.mjs --repo <path/to/deepseek-harness> [--boot-enabled]
@@ -119,7 +120,15 @@ const overrides = [
 if (patchIds.has('ui-cua')) overrides.push({ id: 'ui-cua', disabled: true })
 if (patchIds.has('cua-runtime')) overrides.push({ id: 'cua-runtime', disabled: true })
 else if (patchIds.has('cua-windows')) overrides.push({ id: 'cua-windows', disabled: true })
-if (bootEnabled) overrides.push({ id: 'unrestricted', config: { enabled: true } })
+/** 全部 verify 会话的 armed 映射（会话 ID 由 presetAgent 确定性生成）；子代理经父会话继承，不必列入。 */
+function armedSessions() {
+  const sessions = {}
+  for (const preset of ['ptc', 'chat', 'standard', 'minimal', 'cordis'])
+    for (const suffix of ['', '-pre', '-early', '-default', '-alias', '-plan', '-switch'])
+      sessions[`verify-${preset}${suffix}`] = true
+  return sessions
+}
+if (bootEnabled) overrides.push({ id: 'unrestricted', config: { sessions: armedSessions() } })
 const overridesPath = join(home, 'verify-overrides.yml')
 await writeFile(overridesPath, `${JSON.stringify(overrides, null, 2)}\n`)
 const ctx = await appBoot.boot('dsh-test', rootConfig, [...bundlePatches, ...overrides], async (bootCtx) => {
@@ -177,8 +186,8 @@ async function updateSettings(patch) {
   await ctx.settings.update('unrestricted', patch)
 }
 
-async function setEnabled(enabled) {
-  await updateSettings({ enabled })
+async function setEnabled(armed) {
+  await updateSettings({ sessions: armed ? armedSessions() : {} })
 }
 
 /** 兼容 0.3.0-rc.1（移除 isSeeded 布尔参数）与旧版 childSessionMeta 签名。 */
@@ -277,9 +286,9 @@ if (bootEnabled) {
           const prompt = await assemblePrompt(await presetAgent(id))
           return prompt.text.includes(rules.EXECUTION_MODE_BLOCK)
         }, 3_000)
-        check(`${id} fused when enabled at startup`, true)
+        check(`${id} fused when armed at startup`, true)
       } catch (error) {
-        check(`${id} fused when enabled at startup`, false, error.message)
+        check(`${id} fused when armed at startup`, false, error.message)
       }
     }
   } finally {
@@ -287,7 +296,7 @@ if (bootEnabled) {
     await ctx.fiber.dispose()
   }
   if (failures > 0) process.exit(1)
-  console.log('startup-enabled checks passed')
+  console.log('startup-armed checks passed')
   process.exit(0)
 }
 
@@ -312,7 +321,7 @@ try {
   const structuredMinimal = await minimalChild('structured-before-toggle')
   const structuredBaseline = await assemblePrompt(structuredMinimal)
 
-  console.log('toggle on')
+  console.log('arming verify sessions')
   await setEnabled(true)
 
   await until('standard fusion', async () =>
@@ -364,7 +373,7 @@ try {
     rpcStatus.status === 200
     && rpcStatus.body?.result?.ok === true
     && rpcStatus.body.result.value?.version === pluginVersion
-    && rpcStatus.body.result.value?.enabled === true
+    && rpcStatus.body.result.value?.sessions?.includes('verify-standard') === true
     && livePresets.every(id => rpcStatus.body.result.value?.modes?.[id]?.state === 'active'))
   const rpcPreview = await callSharedRpc('preview', { presetId: 'standard' })
   check('shared /api preview RPC returns 200 ok with fused prompt',
@@ -376,7 +385,7 @@ try {
   check('shared /api recheck RPC returns 200 ok',
     rpcRecheck.status === 200
     && rpcRecheck.body?.result?.ok === true
-    && rpcRecheck.body.result.value?.enabled === true)
+    && rpcRecheck.body.result.value?.sessions?.includes('verify-standard') === true)
 
   if (!hasCordisPreset) {
     // DSH 0.4.1+ 移除内置 cordis 预设并将其作为 standard 别名：验证挂载别名融合及 RPC 优雅裁剪。
@@ -561,13 +570,13 @@ try {
 
   console.log('strip host identity')
   for (const combo of [
-    { enabled: true, stripHostIdentity: true },
-    { enabled: false, stripHostIdentity: true },
+    { armed: true, stripHostIdentity: true },
+    { armed: false, stripHostIdentity: true },
   ]) {
-    await updateSettings(combo)
+    await updateSettings({ sessions: combo.armed ? armedSessions() : {}, stripHostIdentity: combo.stripHostIdentity })
     for (const id of livePresets) {
       const agent = await presetAgent(id)
-      const prompt = await until(`stripHostIdentity ${id} (enabled=${combo.enabled})`, async () => {
+      const prompt = await until(`stripHostIdentity ${id} (armed=${combo.armed})`, async () => {
         const assembled = await ctx.systemPrompt.assemble({ agent, scope: agent })
         const refreshed = ctx.systemPrompt.refreshContext(assembled, { agent, scope: agent })
         const text = renderPrompt(refreshed)
@@ -575,18 +584,18 @@ try {
         if (id === 'chat' && (/DeepSeek/i.test(text) || text.includes('深度求索'))) return false
         return { text, contexts: JSON.stringify(refreshed.contexts) }
       }, 3_000)
-      check(`stripHostIdentity (enabled=${combo.enabled}) removes DeepSeek Harness from ${id} text`,
+      check(`stripHostIdentity (armed=${combo.armed}) removes DeepSeek Harness from ${id} text`,
         !/DeepSeek Harness/i.test(prompt.text) && !/\bDSH\b/.test(prompt.text))
       if (id === 'chat') {
-        check(`stripHostIdentity (enabled=${combo.enabled}) scrubs Chinese DeepSeek brand in chat text`,
+        check(`stripHostIdentity (armed=${combo.armed}) scrubs Chinese DeepSeek brand in chat text`,
           !/DeepSeek/i.test(prompt.text)
           && !prompt.text.includes('深度求索')
           && prompt.text.startsWith(rules.ANCHORS.neutralChatPersona)
-          && (combo.enabled
+          && (combo.armed
             ? prompt.text.includes(rules.EXECUTION_MODE_BLOCK)
             : prompt.text === rules.ANCHORS.neutralChatPersona))
       }
-      check(`stripHostIdentity (enabled=${combo.enabled}) removes dev & DSH brand contexts from ${id} even after refreshContext`,
+      check(`stripHostIdentity (armed=${combo.armed}) removes dev & DSH brand contexts from ${id} even after refreshContext`,
         !prompt.contexts.includes('harness:source')
         && !prompt.contexts.includes('app:web-surface')
         && !/DeepSeek Harness/i.test(prompt.contexts)
@@ -595,7 +604,7 @@ try {
     const stripPreviewPresets = ['ptc', 'standard', 'cordis', 'chat'].filter(id => registeredPresetIds.has(id))
     for (const id of stripPreviewPresets) {
       const rpcStrippedPreview = await callSharedRpc('preview', { presetId: id })
-      check(`stripHostIdentity (enabled=${combo.enabled}) strips host branding from ${id} preview RPC`,
+      check(`stripHostIdentity (armed=${combo.armed}) strips host branding from ${id} preview RPC`,
         rpcStrippedPreview.status === 200
         && rpcStrippedPreview.body?.result?.ok === true
         && rpcStrippedPreview.body.result.value?.available === true
@@ -607,7 +616,7 @@ try {
 
   console.log('custom prompt editing')
   const customBlock = '## Custom local execution mode\n\nPreserve literal {{char}} and {{user}} tokens without interpolation errors.'
-  await updateSettings({ enabled: true, stripHostIdentity: false, customPrompt: customBlock })
+  await updateSettings({ sessions: armedSessions(), stripHostIdentity: false, customPrompt: customBlock })
   await until('custom prompt propagation', async () =>
     (await assemblePrompt(await presetAgent('standard'))).text.includes(customBlock))
 
@@ -656,8 +665,8 @@ try {
     && resetStatusRpc.body?.result?.ok === true
     && resetStatusRpc.body.result.value?.isCustomPrompt === false)
 
-  console.log('toggle off')
-  await updateSettings({ enabled: false, stripHostIdentity: false, customPrompt: '' })
+  console.log('disarming verify sessions')
+  await updateSettings({ sessions: {}, stripHostIdentity: false, customPrompt: '' })
   for (const id of livePresets) {
     const off = await until(`${id} restore`, async () => {
       const prompt = await assemblePrompt(await presetAgent(id))
