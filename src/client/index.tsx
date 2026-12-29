@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUnrestrictedController } from './controller.ts'
 import { UnrestrictedComposerToggle } from './composer-toggle.tsx'
-import { en, NS, zh, type UnrestrictedLocaleKey } from './locales.ts'
+import { en, ja, NS, zh, type UnrestrictedLocaleKey } from './locales.ts'
 import { ensureStyles } from './styles.ts'
 import { UnrestrictedCard } from './UnrestrictedCard.tsx'
 
@@ -33,7 +33,7 @@ export const inject = ['slots', 'locale', 'connection', 'remote', 'configForms']
 /** 注册配置卡片与输入框内的会话级开关。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ensureStyles(), 'dsh-unrestricted: stylesheet')
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-unrestricted: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja }), 'dsh-unrestricted: dictionaries')
   const controller = createUnrestrictedController(ctx)
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config',
